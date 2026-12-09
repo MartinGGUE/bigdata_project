@@ -4,3 +4,4 @@
 .aws/
 *.env
 __pycache__/
+!/data/raw/googleplaystore.csv
