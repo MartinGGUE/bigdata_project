@@ -1,0 +1,142 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<pipeline>
+  <info>
+    <name>clean-google-play</name><name_sync_with_filename>Y</name_sync_with_filename>
+    <description>Validate, deduplicate and normalize Google Play Store CSV for ratings analysis.</description>
+    <pipeline_type>Normal</pipeline_type><pipeline_status>0</pipeline_status>
+    <parameters>
+      <parameter><name>INPUT_CSV</name><default_value>googleplaystore.csv</default_value><description>Raw CSV staged from Onyxia S3</description></parameter>
+      <parameter><name>OUTPUT_DIR</name><default_value>.</default_value><description>Directory for clean and rejected CSV files</description></parameter>
+    </parameters>
+  </info>
+  <order>
+    <hop><from>Read Google Play CSV</from><to>Validate and normalize</to><enabled>Y</enabled></hop>
+    <hop><from>Validate and normalize</from><to>Keep eligible rows</to><enabled>Y</enabled></hop>
+    <hop><from>Keep eligible rows</from><to>Write cleaned CSV</to><enabled>Y</enabled></hop>
+    <hop><from>Keep eligible rows</from><to>Write rejected CSV</to><enabled>Y</enabled></hop>
+  </order>
+  <transform>
+    <name>Read Google Play CSV</name><type>TextFileInput2</type><copies>1</copies>
+    <file_type>CSV</file_type><compression>None</compression><separator>,</separator><enclosure>"</enclosure><enclosure_breaks>Y</enclosure_breaks>
+    <header>Y</header><nr_headerlines>1</nr_headerlines><footer>N</footer><line_wrapped>N</line_wrapped><noempty>Y</noempty>
+    <rownum>Y</rownum><rownum_field>source_row</rownum_field><rownumByFile>N</rownumByFile>
+    <format>mixed</format><encoding>UTF-8</encoding><limit>0</limit><date_format_lenient>N</date_format_lenient><date_format_locale>en_US</date_format_locale><error_ignored>N</error_ignored>
+    <files><file><name>${INPUT_CSV}</name><file_required>Y</file_required><include_subfolders>N</include_subfolders></file></files>
+    <fields>
+      <field><name>app_name</name><position>-1</position><length>-1</length><precision>-1</precision><type>String</type><trim_type>none</trim_type><repeat>N</repeat></field>
+      <field><name>category</name><position>-1</position><length>-1</length><precision>-1</precision><type>String</type><trim_type>none</trim_type><repeat>N</repeat></field>
+      <field><name>raw_rating</name><position>-1</position><length>-1</length><precision>-1</precision><type>String</type><trim_type>none</trim_type><repeat>N</repeat></field>
+      <field><name>reviews</name><position>-1</position><length>-1</length><precision>-1</precision><type>String</type><trim_type>none</trim_type><repeat>N</repeat></field>
+      <field><name>size</name><position>-1</position><length>-1</length><precision>-1</precision><type>String</type><trim_type>none</trim_type><repeat>N</repeat></field>
+      <field><name>installs</name><position>-1</position><length>-1</length><precision>-1</precision><type>String</type><trim_type>none</trim_type><repeat>N</repeat></field>
+      <field><name>raw_type</name><position>-1</position><length>-1</length><precision>-1</precision><type>String</type><trim_type>none</trim_type><repeat>N</repeat></field>
+      <field><name>raw_price</name><position>-1</position><length>-1</length><precision>-1</precision><type>String</type><trim_type>none</trim_type><repeat>N</repeat></field>
+      <field><name>content_rating</name><position>-1</position><length>-1</length><precision>-1</precision><type>String</type><trim_type>none</trim_type><repeat>N</repeat></field>
+      <field><name>genres</name><position>-1</position><length>-1</length><precision>-1</precision><type>String</type><trim_type>none</trim_type><repeat>N</repeat></field>
+      <field><name>last_updated</name><position>-1</position><length>-1</length><precision>-1</precision><type>String</type><trim_type>none</trim_type><repeat>N</repeat></field>
+      <field><name>current_version</name><position>-1</position><length>-1</length><precision>-1</precision><type>String</type><trim_type>none</trim_type><repeat>N</repeat></field>
+      <field><name>android_version</name><position>-1</position><length>-1</length><precision>-1</precision><type>String</type><trim_type>none</trim_type><repeat>N</repeat></field>
+    </fields>
+    <GUI><xloc>100</xloc><yloc>160</yloc><draw>Y</draw></GUI>
+  </transform>
+  <transform>
+    <name>Validate and normalize</name><type>ScriptValueMod</type><copies>1</copies><optimizationLevel>9</optimizationLevel>
+    <jsScripts><jsScript><jsScript_type>0</jsScript_type><jsScript_name>Validate</jsScript_name>
+      <jsScript_script><![CDATA[// The single transform copy tracks exact duplicates across the 13 parsed source fields.
+if (typeof seen === "undefined") {
+  var seen = {};
+}
+function text(value) {
+  return value == null ? "" : String(value);
+}
+var values = [app_name, category, raw_rating, reviews, size, installs, raw_type, raw_price, content_rating, genres, last_updated, current_version, android_version];
+var key = "";
+for (var index = 0; index < values.length; index++) {
+  var part = text(values[index]);
+  key += part.length + ":" + part;
+}
+var rating = null;
+var price_usd = null;
+var app_type = null;
+var quality_status = "accepted";
+var ratingText = text(raw_rating).trim();
+var priceText = text(raw_price).trim();
+var typeText = text(raw_type).trim();
+if (!/^[A-Z][A-Z_]*$/.test(text(category)) || !text(android_version)) {
+  quality_status = "malformed_row";
+} else if (Object.prototype.hasOwnProperty.call(seen, key)) {
+  quality_status = "duplicate";
+} else {
+  seen[key] = true;
+  if (!ratingText || ratingText === "NaN") {
+    quality_status = "missing_rating";
+  } else if (!/^\d+(\.\d+)?$/.test(ratingText) || Number(ratingText) < 1 || Number(ratingText) > 5) {
+    quality_status = "invalid_rating";
+  } else if (!/^\$?\d+(\.\d{1,2})?$/.test(priceText)) {
+    quality_status = "invalid_price";
+  } else {
+    rating = Number(ratingText);
+    price_usd = Number(priceText.replace(/^\$/, ""));
+    app_type = price_usd === 0 ? "Free" : "Paid";
+    if (typeText && typeText !== "NaN" && typeText !== app_type) {
+      quality_status = "type_price_mismatch";
+    }
+  }
+}]]></jsScript_script>
+    </jsScript></jsScripts>
+    <fields>
+      <field><name>rating</name><rename>rating</rename><type>Number</type><length>-1</length><precision>-1</precision><replace>N</replace></field>
+      <field><name>price_usd</name><rename>price_usd</rename><type>Number</type><length>-1</length><precision>-1</precision><replace>N</replace></field>
+      <field><name>app_type</name><rename>app_type</rename><type>String</type><length>-1</length><precision>-1</precision><replace>N</replace></field>
+      <field><name>quality_status</name><rename>quality_status</rename><type>String</type><length>-1</length><precision>-1</precision><replace>N</replace></field>
+    </fields>
+    <GUI><xloc>340</xloc><yloc>160</yloc><draw>Y</draw></GUI>
+  </transform>
+  <transform>
+    <name>Keep eligible rows</name><type>FilterRows</type><copies>1</copies>
+    <send_true_to>Write cleaned CSV</send_true_to><send_false_to>Write rejected CSV</send_false_to>
+    <compare><condition><negated>N</negated><leftvalue>quality_status</leftvalue><function>=</function><rightvalue/>
+      <value><name>constant</name><type>String</type><text>accepted</text><length>-1</length><precision>-1</precision><isnull>N</isnull><mask/></value>
+    </condition></compare>
+    <GUI><xloc>580</xloc><yloc>160</yloc><draw>Y</draw></GUI>
+  </transform>
+  <transform>
+    <name>Write cleaned CSV</name><type>TextFileOutput</type><copies>1</copies>
+    <separator>,</separator><enclosure>"</enclosure><enclosure_forced>N</enclosure_forced><enclosure_fix_disabled>N</enclosure_fix_disabled>
+    <header>Y</header><footer>N</footer><format>Unix</format><compression>None</compression><encoding>UTF-8</encoding><create_parent_folder>Y</create_parent_folder>
+    <file><name>${OUTPUT_DIR}/apps</name><extention>csv</extention><append>N</append><split>N</split><add_date>N</add_date><add_time>N</add_time></file>
+    <fields>
+      <field><name>source_row</name><type>Integer</type><format></format><length>-1</length><precision>-1</precision><currency/><decimal>.</decimal><group/><nullif/></field>
+      <field><name>app_name</name><type>String</type><format></format><length>-1</length><precision>-1</precision><currency/><decimal>.</decimal><group/><nullif/></field>
+      <field><name>category</name><type>String</type><format></format><length>-1</length><precision>-1</precision><currency/><decimal>.</decimal><group/><nullif/></field>
+      <field><name>app_type</name><type>String</type><format></format><length>-1</length><precision>-1</precision><currency/><decimal>.</decimal><group/><nullif/></field>
+      <field><name>rating</name><type>Number</type><format>0.0</format><length>-1</length><precision>-1</precision><currency/><decimal>.</decimal><group/><nullif/></field>
+      <field><name>price_usd</name><type>Number</type><format>0.00</format><length>-1</length><precision>-1</precision><currency/><decimal>.</decimal><group/><nullif/></field>
+    </fields>
+    <GUI><xloc>820</xloc><yloc>105</yloc><draw>Y</draw></GUI>
+  </transform>
+  <transform>
+    <name>Write rejected CSV</name><type>TextFileOutput</type><copies>1</copies>
+    <separator>,</separator><enclosure>"</enclosure><enclosure_forced>N</enclosure_forced><enclosure_fix_disabled>N</enclosure_fix_disabled>
+    <header>Y</header><footer>N</footer><format>Unix</format><compression>None</compression><encoding>UTF-8</encoding><create_parent_folder>Y</create_parent_folder>
+    <file><name>${OUTPUT_DIR}/rejected</name><extention>csv</extention><append>N</append><split>N</split><add_date>N</add_date><add_time>N</add_time></file>
+    <fields>
+      <field><name>source_row</name><type>Integer</type><format></format><length>-1</length><precision>-1</precision><currency/><decimal>.</decimal><group/><nullif/></field>
+      <field><name>quality_status</name><type>String</type><format></format><length>-1</length><precision>-1</precision><currency/><decimal>.</decimal><group/><nullif/></field>
+      <field><name>app_name</name><type>String</type><format></format><length>-1</length><precision>-1</precision><currency/><decimal>.</decimal><group/><nullif/></field>
+      <field><name>category</name><type>String</type><format></format><length>-1</length><precision>-1</precision><currency/><decimal>.</decimal><group/><nullif/></field>
+      <field><name>raw_rating</name><type>String</type><format></format><length>-1</length><precision>-1</precision><currency/><decimal>.</decimal><group/><nullif/></field>
+      <field><name>reviews</name><type>String</type><format></format><length>-1</length><precision>-1</precision><currency/><decimal>.</decimal><group/><nullif/></field>
+      <field><name>size</name><type>String</type><format></format><length>-1</length><precision>-1</precision><currency/><decimal>.</decimal><group/><nullif/></field>
+      <field><name>installs</name><type>String</type><format></format><length>-1</length><precision>-1</precision><currency/><decimal>.</decimal><group/><nullif/></field>
+      <field><name>raw_type</name><type>String</type><format></format><length>-1</length><precision>-1</precision><currency/><decimal>.</decimal><group/><nullif/></field>
+      <field><name>raw_price</name><type>String</type><format></format><length>-1</length><precision>-1</precision><currency/><decimal>.</decimal><group/><nullif/></field>
+      <field><name>content_rating</name><type>String</type><format></format><length>-1</length><precision>-1</precision><currency/><decimal>.</decimal><group/><nullif/></field>
+      <field><name>genres</name><type>String</type><format></format><length>-1</length><precision>-1</precision><currency/><decimal>.</decimal><group/><nullif/></field>
+      <field><name>last_updated</name><type>String</type><format></format><length>-1</length><precision>-1</precision><currency/><decimal>.</decimal><group/><nullif/></field>
+      <field><name>current_version</name><type>String</type><format></format><length>-1</length><precision>-1</precision><currency/><decimal>.</decimal><group/><nullif/></field>
+      <field><name>android_version</name><type>String</type><format></format><length>-1</length><precision>-1</precision><currency/><decimal>.</decimal><group/><nullif/></field>
+    </fields>
+    <GUI><xloc>820</xloc><yloc>250</yloc><draw>Y</draw></GUI>
+  </transform>
+</pipeline>
