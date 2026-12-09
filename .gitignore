@@ -1,0 +1,6 @@
+*.csv
+*.parquet
+*.duckdb
+.aws/
+*.env
+__pycache__/
