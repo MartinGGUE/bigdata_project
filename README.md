@@ -1,40 +1,70 @@
-# bigdata_project
+# Big Data project – Free vs paid apps on Google Play
 
-## Jeu de données
+## Authors
 
-- **Nom** — Google Play Store Apps, collecte de Lavanya Gupta.
-- **Source** — [Fiche du jeu de données sur Kaggle](https://www.kaggle.com/datasets/lava18/google-play-store-apps).
-- **Licence** — [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
-- **Téléchargement** — 9 décembre 2026.
-- **Fichier brut** — [data/raw/googleplaystore.csv](data/raw/googleplaystore.csv), 1360155 octets, extrait de l’archive Kaggle sans transformation.
-- **SHA-256** — 3e438f48161961933d26e99a8d9fc8ed79edfaa9fb34f8838e1ab4ec7a9fab91.
+- GUERMONPREZ Martin (GitHub accounts: MartinGGUE and MartinGUUE)
+- CHUPIN Simon
 
-## Question du projet
+## Prerequisites
 
-Les applications gratuites sont-elles mieux notées que les applications payantes dans une même catégorie du Google Play Store ? Nous comparerons les notes moyennes et les effectifs pour chaque catégorie.
+- An Onyxia account with your own S3 bucket. The AWS CLI `default` profile must use the S3 credentials given by Onyxia.
+- A **VS Code PySpark** service (PySpark 4.3.0, AWS CLI and DuckDB CLI are already installed).
+- A **hop-web** service (Apache Hop 2.19.0, project `hop-project`) in the same namespace.
 
-## Chemins S3
+## Dataset
 
-- Fichier brut — `s3://user-s-chupin-ece/google-play/raw/googleplaystore.csv`.
+- **Name:** Google Play Store Apps, by Lavanya Gupta
+- **URL:** https://www.kaggle.com/datasets/lava18/google-play-store-apps
+- **License:** CC BY-SA 4.0
+- **Downloaded on:** 9 December 2026
+- **Size:** 1,360,155 bytes (10,841 rows, 13 columns). The raw file is in [data/raw/googleplaystore.csv](data/raw/googleplaystore.csv). SHA-256: `3e438f48161961933d26e99a8d9fc8ed79edfaa9fb34f8838e1ab4ec7a9fab91`
 
-## Reproduire le dépôt du CSV brut
+## Problem statement
 
-Dans le terminal VS Code PySpark sur Onyxia, ouvrir le dépôt `MartinGGUE/bigdata_project` et utiliser le profil AWS CLI `default` configuré depuis les détails du profil S3 d’Onyxia.
+Are free apps rated higher than paid apps in the same Google Play category? For each category, we compare the average rating and the number of rated apps for both types.
+
+## S3 paths
+
+| Data | Path |
+|---|---|
+| Raw | `s3://user-s-chupin-ece/google-play/raw/googleplaystore.csv` |
+| Silver (Hop) | `s3://user-s-chupin-ece/google-play/silver/hop/20261209T132429Z-MQ3HxLCM/` (`apps.csv`, `rejected.csv`) |
+| Gold (PySpark) | `s3://user-s-chupin-ece/google-play/gold/pyspark/20261210T114540Z-cc5f2c92/ratings_by_category.parquet` |
+| Verification and benchmark | `s3://user-m-guermonprez-ece/bigdata_project/` (`raw/`, `gold_from_simon/`, `benchmark/`) |
+
+## How to reproduce
+
+All commands run from the repo root, in the VS Code PySpark terminal. Use your own bucket names.
+
+1. Upload the raw CSV to S3 and check its hash:
 
 ```bash
-(
-  set -euo pipefail
-  raw_file=data/raw/googleplaystore.csv
-  raw_uri=s3://user-s-chupin-ece/google-play/raw/googleplaystore.csv
-
-  aws s3 --profile default cp "$raw_file" "$raw_uri"
-  aws s3 --profile default ls "$raw_uri"
-
-  local_sha=$(sha256sum "$raw_file" | cut -d ' ' -f1)
-  remote_sha=$(aws s3 --profile default cp "$raw_uri" - | sha256sum | cut -d ' ' -f1)
-  test "$local_sha" = "$remote_sha"
-  printf 'SHA-256 vérifié : %s\n' "$remote_sha"
-)
+aws s3 cp data/raw/googleplaystore.csv s3://user-s-chupin-ece/google-play/raw/googleplaystore.csv
+aws s3 cp s3://user-s-chupin-ece/google-play/raw/googleplaystore.csv - | sha256sum
 ```
 
-Le fichier déposé doit faire **1 360 155 octets**. Les deux empreintes SHA-256 doivent être identiques.
+2. Clean the data with Hop (raw → silver):
+
+```bash
+bash src/hop/run-google-play.sh s3://user-s-chupin-ece/google-play
+```
+
+3. Build the gold table with PySpark (silver → gold), using the `apps.csv` path printed in step 2:
+
+```bash
+spark-submit --master 'local[2]' src/spark/build_gold.py <apps.csv path> s3://user-s-chupin-ece/google-play/gold/pyspark
+```
+
+4. Check the GAME result with DuckDB (expected: Free 4.2742 / 997, Paid 4.3727 / 77, `identical = true`):
+
+```bash
+duckdb < src/verification.sql
+```
+
+5. Compare CSV and Parquet with PySpark:
+
+```bash
+spark-submit --master 'local[2]' src/benchmark_csv_parquet.py
+```
+
+**Restart:** each Hop or Spark run writes to a new folder, so you can just run it again. If you get `InvalidAccessKeyId`, your S3 credentials expired: restart the VS Code service.
