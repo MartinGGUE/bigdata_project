@@ -34,7 +34,14 @@ Are free apps rated higher than paid apps in the same Google Play category? For 
 
 ## How to reproduce
 
-All commands run from the repo root, in the VS Code PySpark terminal. Use your own bucket names.
+All commands run in the VS Code PySpark terminal. Our bucket names are written in the commands and at the top of `src/verification.sql` and `src/benchmark_csv_parquet.py`: replace them with yours.
+
+0. Get the code:
+
+```bash
+git clone https://github.com/MartinGGUE/bigdata_project.git
+cd bigdata_project
+```
 
 1. Upload the raw CSV to S3 and check its hash:
 
@@ -43,21 +50,23 @@ aws s3 cp data/raw/googleplaystore.csv s3://user-s-chupin-ece/google-play/raw/go
 aws s3 cp s3://user-s-chupin-ece/google-play/raw/googleplaystore.csv - | sha256sum
 ```
 
-2. Clean the data with Hop (raw → silver):
+2. Clean the data with Hop (raw → silver). The script prints the path of the new `apps.csv`:
 
 ```bash
 bash src/hop/run-google-play.sh s3://user-s-chupin-ece/google-play
 ```
 
-3. Build the gold table with PySpark (silver → gold), using the `apps.csv` path printed in step 2:
+3. Build the gold table with PySpark (silver → gold). The script prints the path of the new gold file:
 
 ```bash
 spark-submit --master 'local[2]' src/spark/build_gold.py <apps.csv path> s3://user-s-chupin-ece/google-play/gold/pyspark
 ```
 
-4. Check the GAME result with DuckDB (expected: Free 4.2742 / 997, Paid 4.3727 / 77, `identical = true`):
+4. Copy the raw and gold files to the bucket used for the check, then run DuckDB (expected: Free 4.2742 / 997, Paid 4.3727 / 77, `identical = true`):
 
 ```bash
+aws s3 cp data/raw/googleplaystore.csv s3://user-m-guermonprez-ece/bigdata_project/raw/googleplaystore.csv
+aws s3 cp <gold path from step 3> s3://user-m-guermonprez-ece/bigdata_project/gold_from_simon/ratings_by_category.parquet
 duckdb < src/verification.sql
 ```
 
