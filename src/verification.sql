@@ -56,11 +56,27 @@ SELECT
     (SELECT count(*) FROM rated) - (SELECT count(*) FROM clean) AS invalid_price_or_type,
     (SELECT count(*) FROM clean) AS kept_rows;
 
+CREATE TABLE game_duckdb AS
 SELECT
     app_type,
     ROUND(AVG(rating_value), 4) AS avg_rating,
     COUNT(*) AS rated_apps
 FROM clean
 WHERE "Category" = 'GAME'
-GROUP BY app_type
-ORDER BY app_type;
+GROUP BY app_type;
+
+CREATE TABLE game_spark AS
+SELECT app_type, avg_rating, rated_apps
+FROM read_parquet('s3://user-m-guermonprez-ece/bigdata_project/gold_from_simon/ratings_by_category.parquet')
+WHERE category = 'GAME';
+
+SELECT
+    d.app_type,
+    d.avg_rating AS duckdb_avg,
+    s.avg_rating AS spark_avg,
+    d.rated_apps AS duckdb_apps,
+    s.rated_apps AS spark_apps,
+    CAST(d.avg_rating AS DECIMAL(5, 4)) = s.avg_rating AND d.rated_apps = s.rated_apps AS identical
+FROM game_duckdb d
+JOIN game_spark s USING (app_type)
+ORDER BY d.app_type;
